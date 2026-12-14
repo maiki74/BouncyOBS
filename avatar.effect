@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+uniform float4x4 ViewProj;
+uniform texture2d idleTex;
+uniform texture2d talkTex;
+uniform float mouth;
+uniform float jump;
+uniform float breath;
+uniform float torso;
+uniform float squash;
+uniform float padding;
+
+sampler_state linearSampler {
+    Filter = Linear;
+    AddressU = Border;
+    AddressV = Border;
+    BorderColor = 00000000;
+};
+struct Vertex {
+    float4 pos : POSITION;
+    float2 uv : TEXCOORD0;
+};
+Vertex VSAvatar(Vertex v)
+{
+    v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+    return v;
+}
+float4 PSAvatar(Vertex v) : TARGET
+{
+    float2 uv = v.uv;
+    uv.y = uv.y * (1.0 + padding) - padding;
+    uv.y += breath * (1.0 - smoothstep(torso, 1.0, uv.y));
+    uv.y = 1.0 + (uv.y + jump - 1.0) / (1.0 - squash);
+    return lerp(idleTex.Sample(linearSampler, uv), talkTex.Sample(linearSampler, uv), mouth);
+}
+technique Draw {
+    pass {
+        vertex_shader = VSAvatar(v);
+        pixel_shader = PSAvatar(v);
+    }
+}
