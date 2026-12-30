@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float stretch;
+uniform float breathing;
+uniform float opening;
+uniform float blink;
+uniform float pad;
+uniform float custom_face;
+sampler_state lin {
+    Filter = Linear;
+    AddressU = Border;
+    AddressV = Border;
+    BorderColor = 00000000;
+};
+struct Vertex {
+    float4 pos : POSITION;
+    float2 uv : TEXCOORD0;
+};
+Vertex VS(Vertex v)
+{
+    v.pos=mul(float4(v.pos.xyz,1.0),ViewProj);
+    return v;
+}
+float4 PS(Vertex v) : TARGET
+{
+    float2 uv=v.uv;
+    uv.y=uv.y*(1.0+pad)-pad;
+    float neck=0.718-0.064*stretch-0.018*breathing;
+    float torso=smoothstep(neck-0.008,neck+0.19,uv.y);
+    float sy=lerp(0.871*(1.0+stretch),(1.0-neck)/0.282,torso);
+    uv.y=0.718+(uv.y-neck)/sy;
+    uv.x=0.5+(uv.x-0.5)/(0.907*(1.0-lerp(0.43,0.19,torso)*stretch));
+    float4 color=image.Sample(lin,uv);
+    if (custom_face<0.5) return color;
+    float2 size=float2(757.0,624.0);
+    float2 px=uv*size;
+    // Keep the skin and ink colors from the original source, including its color filter.
+    if (px.x>318.0 && px.x<402.0 && px.y>381.0 && px.y<442.0) {
+        float4 skin=image.Sample(lin,float2(310.0,399.0)/size);
+        float4 ink=image.Sample(lin,float2(270.0,296.0)/size);
+        float2 q=px-float2(364.0,416.0-3.0*opening);
+        float4 mouthColor;
+        if (opening<0.055) {
+            float smile=abs(q.y-2.75+0.01157*q.x*q.x);
+            float curve=(1.0-smoothstep(1.0,2.1,smile))*(1.0-smoothstep(17.5,19.0,abs(q.x)));
+            mouthColor=lerp(skin,ink,curve);
+        } else {
+            float width=18.0+10.0*sin(opening*3.141593);
+            float h=1.0+25.0*opening;
+            float2 d=q/float2(width,h);
+            // Flatter upper lip with rounded corners, curved lower lip and pink tongue.
+            float top=max(0.0,(-d.y-0.35)/0.65);
+            float lower=max(0.0,(d.y+0.35)/1.35);
+            float upperDist=pow(pow(abs(d.x),3.6)+pow(top,3.6),1.0/3.6)-1.0;
+            float lowerDist=length(float2(d.x,lower))-1.0;
+            float dist=d.y < -0.35 ? upperDist : lowerDist;
+            float2 gradient=d.y < -0.35 ?
+                float2(pow(abs(d.x),2.6)/width,pow(top,2.6)/(.65*h))/max(.001,pow(1.0+upperDist,2.6)) :
+                float2(d.x/width,lower/(1.35*h))/max(.001,1.0+lowerDist);
+            float edgeDist=dist/max(.001,length(gradient));
+            float tongue=length((q-float2(2.0,.86*h))/float2(1.13*width,1.36*h));
+            float4 fill=lerp(float4(1,.474,.509,1),float4(.412,.086,.082,1),smoothstep(.96,1.04,tongue));
+            float thick=1.55+.7*opening;
+            float4 outline=float4(.216,.054,.034,1);
+            mouthColor=lerp(lerp(fill,outline,smoothstep(-thick-.55,-thick+.55,edgeDist)),
+                            skin,smoothstep(thick-.55,thick+.55,edgeDist));
+        }
+        float maskX=px.x-358.0;
+        float edge=max(0.0,abs(maskX)-8.0);
+        float bottom=441.3-0.015*edge*edge;
+        float mask=smoothstep(381.0,384.5,px.y)*(1.0-smoothstep(bottom-1.6,bottom,px.y));
+        mask*=1.0-smoothstep(36.0,39.0,abs(maskX));
+        color=lerp(color,mouthColor,mask);
+    }
+    if (blink>0.001 && px.y>228.0 && px.y<353.0) {
+        float cx=px.x<350.0?271.0:428.0;
+        float2 q=px-float2(cx,292.0);
+        q.x+=q.y*.067;
+        if(abs(q.x)<21.0) {
+            float4 skin=image.Sample(lin,float2(cx-15.0,293.0)/size);
+            float4 ink=image.Sample(lin,float2(cx,295.0)/size);
+            float eye=length(q/float2(6.1,55.0*max(.04,1.0-blink)));
+            float arc=abs(q.y-5.0+q.x*q.x*.014);
+            float curve=(1.0-smoothstep(1.6,3.1,arc))*(1.0-smoothstep(17.0,20.0,abs(q.x)));
+            float strokeAmount=lerp(1.0-smoothstep(.82,1.09,eye),curve,smoothstep(.77,.92,blink));
+            color=lerp(color,lerp(skin,ink,strokeAmount),smoothstep(0.0,.12,blink));
+        }
+    }
+    return color;
+}
+technique Draw {
+    pass {
+        vertex_shader = VS(v);
+        pixel_shader = PS(v);
+    }
+}
